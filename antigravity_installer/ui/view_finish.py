@@ -18,6 +18,8 @@ from antigravity_installer.config import (
     INSTALL_DIR_HUB,
     INSTALL_DIR_IDE,
     get_icon_path,
+    resolve_hub_executable,
+    resolve_ide_executable,
 )
 from antigravity_installer.i18n import _
 
@@ -69,7 +71,7 @@ class ViewFinish(Gtk.Box):
         btn_hub = Gtk.Button(label="Launch")
         btn_hub.set_valign(Gtk.Align.CENTER)
         btn_hub.get_style_context().add_class("suggested-action")
-        btn_hub.connect("clicked", lambda b: self._launch_app([str(BIN_DIR / "antigravity")]))
+        btn_hub.connect("clicked", lambda b: self._launch_hub())
         self.row_launch_hub.add_suffix(btn_hub)
         self.launch_group.add(self.row_launch_hub)
 
@@ -90,7 +92,7 @@ class ViewFinish(Gtk.Box):
         btn_ide = Gtk.Button(label="Launch")
         btn_ide.set_valign(Gtk.Align.CENTER)
         btn_ide.get_style_context().add_class("suggested-action")
-        btn_ide.connect("clicked", lambda b: self._launch_app([str(BIN_DIR / "antigravity-ide")]))
+        btn_ide.connect("clicked", lambda b: self._launch_ide())
         self.row_launch_ide.add_suffix(btn_ide)
         self.launch_group.add(self.row_launch_ide)
 
@@ -134,6 +136,25 @@ class ViewFinish(Gtk.Box):
         self.append(self.status_page)
         self.append(self.launch_group)
         self.append(btn_box)
+
+    def _launch_hub(self):
+        for candidate in (
+            BIN_DIR / "antigravity",
+            BIN_DIR / "antigravity-app",
+            resolve_hub_executable(INSTALL_DIR_HUB),
+        ):
+            if candidate and candidate.exists():
+                self._launch_app([str(candidate)])
+                return
+
+    def _launch_ide(self):
+        for candidate in (
+            BIN_DIR / "antigravity-ide",
+            resolve_ide_executable(INSTALL_DIR_IDE),
+        ):
+            if candidate and candidate.exists():
+                self._launch_app([str(candidate)])
+                return
 
     def _launch_app(self, cmd_args):
         try:
@@ -180,8 +201,15 @@ class ViewFinish(Gtk.Box):
             self.launch_group.set_visible(False)
 
         # Check binary existence for launch rows
-        hub_exists = (BIN_DIR / "antigravity").exists() or (INSTALL_DIR_HUB / "antigravity").exists()
-        ide_exists = (BIN_DIR / "antigravity-ide").exists() or (INSTALL_DIR_IDE / "antigravity-ide").exists()
+        hub_exists = (
+            (BIN_DIR / "antigravity").exists()
+            or (BIN_DIR / "antigravity-app").exists()
+            or (resolve_hub_executable(INSTALL_DIR_HUB) is not None)
+        )
+        ide_exists = (
+            (BIN_DIR / "antigravity-ide").exists()
+            or (resolve_ide_executable(INSTALL_DIR_IDE) is not None)
+        )
         cli_exists = shutil.which("agy") is not None
 
         self.row_launch_hub.set_visible(hub_exists)

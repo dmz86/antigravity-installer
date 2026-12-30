@@ -4,6 +4,7 @@ Supports both modern Libadwaita GUI mode and non-interactive CLI automation.
 """
 
 import argparse
+import json
 import os
 import shutil
 import subprocess
@@ -78,6 +79,7 @@ def ensure_user_desktop_integration():
         user_apps_dir.mkdir(parents=True, exist_ok=True)
 
         appimage_env = os.environ.get("APPIMAGE")
+        exec_target = appimage_env if appimage_env else "antigravity-installer"
         # Check if user declined /opt installation to set NoDisplay
         config_file = home / ".config" / "antigravity-installer" / "settings.json"
         no_display = False

@@ -15,6 +15,8 @@ from antigravity_installer.config import (
     BIN_DIR,
     INSTALL_DIR_HUB,
     INSTALL_DIR_IDE,
+    resolve_hub_executable,
+    resolve_ide_executable,
 )
 
 
@@ -47,11 +49,20 @@ def check_sandbox_permissions(sandbox_path: Path) -> bool:
 def detect_hub() -> InstalledState:
     """Detects if Antigravity 2.0 (Hub) is installed and gets its version."""
     bin_path = BIN_DIR / "antigravity"
-    main_exe = INSTALL_DIR_HUB / "antigravity"
+    app_bin_path = BIN_DIR / "antigravity-app"
+    main_exe = resolve_hub_executable(INSTALL_DIR_HUB)
     asar_path = INSTALL_DIR_HUB / "resources" / "app.asar"
     sandbox_path = INSTALL_DIR_HUB / "chrome-sandbox"
 
-    if not (main_exe.exists() or bin_path.exists()):
+    resolved_bin: Optional[Path] = None
+    if bin_path.exists():
+        resolved_bin = bin_path
+    elif app_bin_path.exists():
+        resolved_bin = app_bin_path
+    elif main_exe and main_exe.exists():
+        resolved_bin = main_exe
+
+    if not resolved_bin:
         return InstalledState(installed=False)
 
     version: Optional[str] = None
@@ -65,7 +76,7 @@ def detect_hub() -> InstalledState:
     return InstalledState(
         installed=True,
         version=version,
-        binary_path=bin_path if bin_path.exists() else main_exe,
+        binary_path=resolved_bin,
         install_dir=INSTALL_DIR_HUB,
         sandbox_ok=sandbox_ok,
     )
@@ -74,12 +85,18 @@ def detect_hub() -> InstalledState:
 def detect_ide() -> InstalledState:
     """Detects if Antigravity IDE is installed and gets its version."""
     bin_path = BIN_DIR / "antigravity-ide"
-    main_exe = INSTALL_DIR_IDE / "antigravity-ide"
+    main_exe = resolve_ide_executable(INSTALL_DIR_IDE)
     product_json = INSTALL_DIR_IDE / "resources" / "app" / "product.json"
     package_json = INSTALL_DIR_IDE / "resources" / "app" / "package.json"
     sandbox_path = INSTALL_DIR_IDE / "chrome-sandbox"
 
-    if not (main_exe.exists() or bin_path.exists()):
+    resolved_bin: Optional[Path] = None
+    if bin_path.exists():
+        resolved_bin = bin_path
+    elif main_exe and main_exe.exists():
+        resolved_bin = main_exe
+
+    if not resolved_bin:
         return InstalledState(installed=False)
 
     version: Optional[str] = None
@@ -104,7 +121,7 @@ def detect_ide() -> InstalledState:
     return InstalledState(
         installed=True,
         version=version,
-        binary_path=bin_path if bin_path.exists() else main_exe,
+        binary_path=resolved_bin,
         install_dir=INSTALL_DIR_IDE,
         sandbox_ok=sandbox_ok,
     )

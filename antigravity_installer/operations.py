@@ -16,15 +16,20 @@ from antigravity_installer.config import (
     APPLICATIONS_DIR,
     BIN_DIR,
     DESKTOP_ENTRY_CLI,
-    DESKTOP_ENTRY_HUB,
-    DESKTOP_ENTRY_HUB_URL,
-    DESKTOP_ENTRY_IDE,
     HICOLOR_ICONS_DIR,
+    HUB_EXECUTABLE_CANDIDATES,
+    IDE_EXECUTABLE_CANDIDATES,
     INSTALL_DIR_HUB,
     INSTALL_DIR_IDE,
     PIXMAPS_DIR,
     TMP_DOWNLOAD_DIR,
     append_to_logfile,
+    get_hub_wm_class,
+    render_desktop_entry_hub,
+    render_desktop_entry_hub_url,
+    render_desktop_entry_ide,
+    resolve_hub_executable,
+    resolve_ide_executable,
 )
 from antigravity_installer.i18n import _
 from antigravity_installer.icons import (
@@ -202,6 +207,73 @@ def update_desktop_database_cache(ctx: OperationContext):
     ctx.log("INFO", "Updated icon theme cache.")
 
 
+def _set_symlink(link_path: Path, target_path: Path, ctx: OperationContext) -> bool:
+    """Creates or updates a symlink pointing to target_path."""
+    try:
+        link_path.parent.mkdir(parents=True, exist_ok=True)
+        if link_path.exists() or link_path.is_symlink():
+            link_path.unlink()
+        link_path.symlink_to(target_path)
+        ctx.log("SUCCESS", f"Created symlink {link_path} -> {target_path}")
+        return True
+    except Exception as e:
+        ctx.log("ERROR", f"Failed creating symlink {link_path} -> {target_path}: {e}")
+        return False
+
+
+def _sync_hub_symlinks(hub_exe: Path, ctx: OperationContext) -> bool:
+    """Ensures /usr/bin symlinks match the resolved Hub executable."""
+    try:
+        if not os.access(hub_exe, os.X_OK):
+            hub_exe.chmod(hub_exe.stat().st_mode | 0o755)
+    except Exception as e:
+        ctx.log("WARNING", f"Could not ensure executable bit on {hub_exe}: {e}")
+
+    ok = _set_symlink(BIN_DIR / "antigravity", hub_exe, ctx)
+
+    if hub_exe.name != "antigravity":
+        _set_symlink(BIN_DIR / hub_exe.name, hub_exe, ctx)
+
+    # Remove stale candidate symlinks that no longer match the installed binary
+    for candidate in HUB_EXECUTABLE_CANDIDATES:
+        if candidate in ("antigravity", hub_exe.name):
+            continue
+        stale = BIN_DIR / candidate
+        if stale.is_symlink():
+            try:
+                stale.unlink()
+            except Exception:
+                pass
+
+    return ok
+
+
+def _sync_ide_symlinks(ide_exe: Path, ctx: OperationContext) -> bool:
+    """Ensures /usr/bin symlinks match the resolved IDE executable."""
+    try:
+        if not os.access(ide_exe, os.X_OK):
+            ide_exe.chmod(ide_exe.stat().st_mode | 0o755)
+    except Exception as e:
+        ctx.log("WARNING", f"Could not ensure executable bit on {ide_exe}: {e}")
+
+    ok = _set_symlink(BIN_DIR / "antigravity-ide", ide_exe, ctx)
+
+    if ide_exe.name != "antigravity-ide":
+        _set_symlink(BIN_DIR / ide_exe.name, ide_exe, ctx)
+
+    for candidate in IDE_EXECUTABLE_CANDIDATES:
+        if candidate in ("antigravity-ide", ide_exe.name):
+            continue
+        stale = BIN_DIR / candidate
+        if stale.is_symlink():
+            try:
+                stale.unlink()
+            except Exception:
+                pass
+
+    return ok
+
+
 def install_hub(
     version: str,
     download_url: str,
@@ -232,16 +304,18 @@ def install_hub(
     if not extract_tarball(tar_path, INSTALL_DIR_HUB, ctx, "Antigravity Hub"):
         return False
 
-    # Step 3: Symlink binary
-    try:
-        BIN_DIR.mkdir(parents=True, exist_ok=True)
-        bin_link = BIN_DIR / "antigravity"
-        if bin_link.exists() or bin_link.is_symlink():
-            bin_link.unlink()
-        bin_link.symlink_to(INSTALL_DIR_HUB / "antigravity")
-        ctx.log("SUCCESS", f"Created symlink {bin_link} -> {INSTALL_DIR_HUB / 'antigravity'}")
-    except Exception as e:
-        ctx.log("ERROR", f"Failed creating symlink for antigravity: {e}")
+    # Step 3: Resolve executable and create symlinks
+    hub_exe = resolve_hub_executable(INSTALL_DIR_HUB)
+    if not hub_exe:
+        ctx.log(
+            "ERROR",
+            f"Could not locate Antigravity Hub executable in {INSTALL_DIR_HUB} after extraction.",
+        )
+        return False
+
+    ctx.log("INFO", f"Detected Antigravity Hub executable: {hub_exe}")
+    if not _sync_hub_symlinks(hub_exe, ctx):
+        return False
 
     # Step 4: Sandbox SUID
     fix_chrome_sandbox(INSTALL_DIR_HUB, ctx)
@@ -258,13 +332,17 @@ def install_hub(
     # Step 6: Desktop entries
     try:
         APPLICATIONS_DIR.mkdir(parents=True, exist_ok=True)
+        wm_class = get_hub_wm_class(INSTALL_DIR_HUB, hub_exe)
         (APPLICATIONS_DIR / "antigravity.desktop").write_text(
-            DESKTOP_ENTRY_HUB, encoding="utf-8"
+            render_desktop_entry_hub(hub_exe, wm_class), encoding="utf-8"
         )
         (APPLICATIONS_DIR / "antigravity-url-handler.desktop").write_text(
-            DESKTOP_ENTRY_HUB_URL, encoding="utf-8"
+            render_desktop_entry_hub_url(hub_exe), encoding="utf-8"
         )
-        ctx.log("SUCCESS", "Registered antigravity.desktop and URL handler.")
+        ctx.log(
+            "SUCCESS",
+            f"Registered antigravity.desktop (Exec={hub_exe}, StartupWMClass={wm_class}) and URL handler.",
+        )
     except Exception as e:
         ctx.log("ERROR", f"Failed writing desktop entries: {e}")
 
@@ -303,16 +381,18 @@ def install_ide(
     if not extract_tarball(tar_path, INSTALL_DIR_IDE, ctx, "Antigravity IDE"):
         return False
 
-    # Step 3: Symlink binary
-    try:
-        BIN_DIR.mkdir(parents=True, exist_ok=True)
-        bin_link = BIN_DIR / "antigravity-ide"
-        if bin_link.exists() or bin_link.is_symlink():
-            bin_link.unlink()
-        bin_link.symlink_to(INSTALL_DIR_IDE / "antigravity-ide")
-        ctx.log("SUCCESS", f"Created symlink {bin_link} -> {INSTALL_DIR_IDE / 'antigravity-ide'}")
-    except Exception as e:
-        ctx.log("ERROR", f"Failed creating symlink for antigravity-ide: {e}")
+    # Step 3: Resolve executable and create symlinks
+    ide_exe = resolve_ide_executable(INSTALL_DIR_IDE)
+    if not ide_exe:
+        ctx.log(
+            "ERROR",
+            f"Could not locate Antigravity IDE executable in {INSTALL_DIR_IDE} after extraction.",
+        )
+        return False
+
+    ctx.log("INFO", f"Detected Antigravity IDE executable: {ide_exe}")
+    if not _sync_ide_symlinks(ide_exe, ctx):
+        return False
 
     # Step 4: Sandbox SUID
     fix_chrome_sandbox(INSTALL_DIR_IDE, ctx)
@@ -330,9 +410,9 @@ def install_ide(
     try:
         APPLICATIONS_DIR.mkdir(parents=True, exist_ok=True)
         (APPLICATIONS_DIR / "antigravity-ide.desktop").write_text(
-            DESKTOP_ENTRY_IDE, encoding="utf-8"
+            render_desktop_entry_ide(ide_exe), encoding="utf-8"
         )
-        ctx.log("SUCCESS", "Registered antigravity-ide.desktop.")
+        ctx.log("SUCCESS", f"Registered antigravity-ide.desktop (Exec={ide_exe}).")
     except Exception as e:
         ctx.log("ERROR", f"Failed writing IDE desktop entry: {e}")
 
@@ -401,16 +481,26 @@ def uninstall_hub(ctx: OperationContext) -> bool:
     """Uninstalls Antigravity 2.0 (Hub)."""
     ctx.log("INFO", "Uninstalling Antigravity Hub...")
     try:
+        bin_names = {"antigravity", *HUB_EXECUTABLE_CANDIDATES}
+        hub_exe = resolve_hub_executable(INSTALL_DIR_HUB)
+        if hub_exe:
+            bin_names.add(hub_exe.name)
+
         if INSTALL_DIR_HUB.exists():
             shutil.rmtree(INSTALL_DIR_HUB, ignore_errors=True)
             ctx.log("SUCCESS", f"Removed {INSTALL_DIR_HUB}")
 
-        bin_link = BIN_DIR / "antigravity"
-        if bin_link.exists() or bin_link.is_symlink():
-            bin_link.unlink()
-            ctx.log("SUCCESS", f"Removed {bin_link}")
+        for name in sorted(bin_names):
+            bin_link = BIN_DIR / name
+            if bin_link.exists() or bin_link.is_symlink():
+                bin_link.unlink()
+                ctx.log("SUCCESS", f"Removed {bin_link}")
 
-        for desktop_file in ("antigravity.desktop", "antigravity-url-handler.desktop"):
+        for desktop_file in (
+            "antigravity.desktop",
+            "antigravity-app.desktop",
+            "antigravity-url-handler.desktop",
+        ):
             df = APPLICATIONS_DIR / desktop_file
             if df.exists():
                 df.unlink()
@@ -429,14 +519,20 @@ def uninstall_ide(ctx: OperationContext) -> bool:
     """Uninstalls Antigravity IDE."""
     ctx.log("INFO", "Uninstalling Antigravity IDE...")
     try:
+        bin_names = {"antigravity-ide", *IDE_EXECUTABLE_CANDIDATES}
+        ide_exe = resolve_ide_executable(INSTALL_DIR_IDE)
+        if ide_exe:
+            bin_names.add(ide_exe.name)
+
         if INSTALL_DIR_IDE.exists():
             shutil.rmtree(INSTALL_DIR_IDE, ignore_errors=True)
             ctx.log("SUCCESS", f"Removed {INSTALL_DIR_IDE}")
 
-        bin_link = BIN_DIR / "antigravity-ide"
-        if bin_link.exists() or bin_link.is_symlink():
-            bin_link.unlink()
-            ctx.log("SUCCESS", f"Removed {bin_link}")
+        for name in sorted(bin_names):
+            bin_link = BIN_DIR / name
+            if bin_link.exists() or bin_link.is_symlink():
+                bin_link.unlink()
+                ctx.log("SUCCESS", f"Removed {bin_link}")
 
         df = APPLICATIONS_DIR / "antigravity-ide.desktop"
         if df.exists():
@@ -573,19 +669,28 @@ def repair_all(ctx: OperationContext) -> bool:
         hub_icon = get_hub_icon_source()
         if hub_icon:
             register_icon_scales(hub_icon, "antigravity")
-        try:
-            (APPLICATIONS_DIR / "antigravity.desktop").write_text(
-                DESKTOP_ENTRY_HUB, encoding="utf-8"
+        hub_exe = resolve_hub_executable(INSTALL_DIR_HUB)
+        if hub_exe:
+            try:
+                _sync_hub_symlinks(hub_exe, ctx)
+                wm_class = get_hub_wm_class(INSTALL_DIR_HUB, hub_exe)
+                (APPLICATIONS_DIR / "antigravity.desktop").write_text(
+                    render_desktop_entry_hub(hub_exe, wm_class), encoding="utf-8"
+                )
+                (APPLICATIONS_DIR / "antigravity-url-handler.desktop").write_text(
+                    render_desktop_entry_hub_url(hub_exe), encoding="utf-8"
+                )
+                ctx.log(
+                    "SUCCESS",
+                    f"Repaired Antigravity Hub shortcuts and symlink ({hub_exe}).",
+                )
+            except Exception as e:
+                ctx.log("WARNING", f"Could not write Hub shortcuts: {e}")
+        else:
+            ctx.log(
+                "WARNING",
+                f"No Antigravity Hub executable found in {INSTALL_DIR_HUB}.",
             )
-            (APPLICATIONS_DIR / "antigravity-url-handler.desktop").write_text(
-                DESKTOP_ENTRY_HUB_URL, encoding="utf-8"
-            )
-            bin_link = BIN_DIR / "antigravity"
-            if not bin_link.exists() and not bin_link.is_symlink():
-                bin_link.symlink_to(INSTALL_DIR_HUB / "antigravity")
-            ctx.log("SUCCESS", "Repaired Antigravity Hub shortcuts and symlink.")
-        except Exception as e:
-            ctx.log("WARNING", f"Could not write Hub shortcuts: {e}")
 
     # IDE Repair
     if INSTALL_DIR_IDE.exists():
@@ -594,16 +699,24 @@ def repair_all(ctx: OperationContext) -> bool:
         ide_icon = get_ide_icon_source()
         if ide_icon:
             register_icon_scales(ide_icon, "antigravity-ide")
-        try:
-            (APPLICATIONS_DIR / "antigravity-ide.desktop").write_text(
-                DESKTOP_ENTRY_IDE, encoding="utf-8"
+        ide_exe = resolve_ide_executable(INSTALL_DIR_IDE)
+        if ide_exe:
+            try:
+                _sync_ide_symlinks(ide_exe, ctx)
+                (APPLICATIONS_DIR / "antigravity-ide.desktop").write_text(
+                    render_desktop_entry_ide(ide_exe), encoding="utf-8"
+                )
+                ctx.log(
+                    "SUCCESS",
+                    f"Repaired Antigravity IDE shortcuts and symlink ({ide_exe}).",
+                )
+            except Exception as e:
+                ctx.log("WARNING", f"Could not write IDE shortcuts: {e}")
+        else:
+            ctx.log(
+                "WARNING",
+                f"No Antigravity IDE executable found in {INSTALL_DIR_IDE}.",
             )
-            bin_link = BIN_DIR / "antigravity-ide"
-            if not bin_link.exists() and not bin_link.is_symlink():
-                bin_link.symlink_to(INSTALL_DIR_IDE / "antigravity-ide")
-            ctx.log("SUCCESS", "Repaired Antigravity IDE shortcuts and symlink.")
-        except Exception as e:
-            ctx.log("WARNING", f"Could not write IDE shortcuts: {e}")
 
     # CLI repair (shortcuts and icons)
     real_user = get_real_user()

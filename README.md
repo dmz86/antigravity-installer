@@ -169,7 +169,8 @@ The **"Repair Permissions and Icons"** action automatically executes:
    - `/usr/share/antigravity/chrome-sandbox`
    - `/usr/share/antigravity-ide/chrome-sandbox`
 2. **Global Symlinks**: Restores executable links in `/usr/bin/` and `/usr/local/bin/`:
-   - `/usr/bin/antigravity` → `/usr/share/antigravity/antigravity`
+   - `/usr/bin/antigravity` → `/usr/share/antigravity/antigravity-app` (auto-detected, with fallback to legacy `antigravity`)
+   - `/usr/bin/antigravity-app` → `/usr/share/antigravity/antigravity-app`
    - `/usr/bin/antigravity-ide` → `/usr/share/antigravity-ide/antigravity-ide`
    - `/usr/local/bin/agy` → `~/.local/bin/agy`
 3. **Desktop Integration**: Recreates compliant `.desktop` entries with `StartupWMClass` matching Wayland and GNOME Shell requirements.
